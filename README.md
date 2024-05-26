@@ -27,3 +27,35 @@ that in about 450 lines of Python and doesn't try to do more.
 flowchart LR
     client["OpenAI SDK / curl"] -- "Bearer key" --> auth
 
+    subgraph gateway["llm-inference-gateway (FastAPI)"]
+        auth["auth + token bucket"] --> router["route by model"]
+        router --> proxy["proxy: failover + SSE relay"]
+        metrics[("/metrics")]
+    end
+
+    proxy -- primary --> vllm["vLLM (GPU)"]
+    proxy -. "connect error / 5xx" .-> ollama["Ollama (CPU)"]
+    prometheus["Prometheus"] -- scrape --> metrics
+    grafana["Grafana"] --> prometheus
+```
+
+Request lifecycle for `POST /v1/chat/completions`:
+
+1. Look up the `Authorization: Bearer <key>` (constant-time compare), then take a token from that
+   key's bucket. Failures return `401` or `429` (with `Retry-After`).
+2. Find the route for `body.model`. Unknown models return `404`.
+3. Replace `model` with `upstream_model` and forward the body unchanged to the primary backend.
+   The client's gateway key never goes upstream; the backend's own `api_key` is sent if set.
+4. On a connect error or a 5xx, try the fallback. Any other response, including a 4xx, is
+   returned as-is.
+5. Streams are relayed chunk by chunk. While the bytes pass through, the gateway watches the SSE
+   events for the first content token (TTFT) and a final `usage` object.
+
+| Path | Module |
+| --- | --- |
+| `src/llm_gateway/app.py` | FastAPI app, auth and rate-limit dependency, health, metrics endpoint |
+| `src/llm_gateway/proxy.py` | upstream forwarding, failover, SSE relay |
+| `src/llm_gateway/config.py` | config schema (pydantic) and YAML loader with `${ENV}` interpolation |
+| `src/llm_gateway/ratelimit.py` | token bucket |
+| `src/llm_gateway/metrics.py` | Prometheus metric definitions |
+
