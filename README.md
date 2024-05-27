@@ -59,3 +59,32 @@ Request lifecycle for `POST /v1/chat/completions`:
 | `src/llm_gateway/ratelimit.py` | token bucket |
 | `src/llm_gateway/metrics.py` | Prometheus metric definitions |
 
+## Quickstart
+
+### Docker Compose (gateway + Ollama + Prometheus + Grafana)
+
+```bash
+docker compose up -d --build          # or: make up
+```
+
+On first start, the `ollama-pull` service downloads `llama3.2:1b` (about 1.3 GB). Then:
+
+```bash
+export KEY=sk-local-dev-change-me     # set GATEWAY_API_KEY before `up` to change it
+
+curl -s localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model": "llama3.2", "messages": [{"role": "user", "content": "Say hi in five words."}]}'
+
+# Streaming; include_usage makes token counters work for streams
+curl -N localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model": "llama3.2", "stream": true, "stream_options": {"include_usage": true},
+       "messages": [{"role": "user", "content": "Count to five."}]}'
+```
+
+Any OpenAI client works:
+
+```python
+from openai import OpenAI
+
