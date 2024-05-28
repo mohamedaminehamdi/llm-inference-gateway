@@ -88,3 +88,33 @@ Any OpenAI client works:
 ```python
 from openai import OpenAI
 
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="sk-local-dev-change-me")
+for chunk in client.chat.completions.create(
+    model="llama3.2", messages=[{"role": "user", "content": "Hi"}], stream=True
+):
+    print(chunk.choices[0].delta.content or "", end="")
+```
+
+| Service | URL |
+| --- | --- |
+| Gateway | http://localhost:8080 (OpenAPI docs at `/docs`) |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000, with anonymous read access. The *LLM Inference Gateway* dashboard is the home page. Sign in with `admin`/`admin` to edit. |
+
+### Local development
+
+```bash
+uv sync                                   # Python 3.12 + pinned deps from uv.lock
+cp config.example.yaml config.yaml        # point it at your vLLM / Ollama
+export WEB_APP_API_KEY=... BATCH_API_KEY=...
+make run                                  # uvicorn with --reload on :8080
+make check                                # ruff + pytest, same as CI
+```
+
+## Configuration reference
+
+The gateway reads the YAML file named by `GATEWAY_CONFIG` (default `config.yaml`). Any string
+value can use `${VAR}`, which fails at startup if `VAR` is unset, or `${VAR:-default}`.
+Variables are expanded after YAML parsing, so a value can never change the document structure.
+[`config.example.yaml`](config.example.yaml) shows every option.
+
