@@ -118,3 +118,36 @@ value can use `${VAR}`, which fails at startup if `VAR` is unset, or `${VAR:-def
 Variables are expanded after YAML parsing, so a value can never change the document structure.
 [`config.example.yaml`](config.example.yaml) shows every option.
 
+**`backends.<name>`**: one per OpenAI-compatible server.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `url` | required | Base URL including `/v1`, e.g. `http://vllm:8000/v1` |
+| `api_key` | none | Sent upstream as `Authorization: Bearer` (`vllm serve --api-key`) |
+| `timeout` | `60` | Seconds per read/write. This is not a whole-request deadline, so long streams are fine. |
+| `connect_timeout` | `5` | Seconds to connect. Keep it low so failover is quick. |
+| `max_connections` | `100` | Connection pool size; size it to the server's concurrent-sequence limit |
+
+**`models.<public-name>`**: the name clients send as `model`.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `backend` | required | Primary backend name |
+| `fallback` | none | Backend tried on connect errors and 5xx responses |
+| `upstream_model` | public name | Model name sent upstream, to both primary and fallback |
+
+**`api_keys[]`**: at least one is required.
+
+| Key | Description |
+| --- | --- |
+| `name` | Unique label used in metrics and as the rate-limit bucket id |
+| `key` | The secret; must be at least 16 characters. Usually `${SOME_ENV_VAR}`. |
+| `rate_limit` | Optional per-key override of the global `rate_limit` |
+
+**`rate_limit`**: the default token bucket per key. Omit it to disable limiting.
+
+| Key | Description |
+| --- | --- |
+| `requests_per_minute` | Refill rate |
+| `burst` | Bucket capacity: how many requests can arrive at once |
+
