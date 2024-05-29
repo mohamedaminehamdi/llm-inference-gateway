@@ -27,3 +27,127 @@ that in about 450 lines of Python and doesn't try to do more.
 flowchart LR
     client["OpenAI SDK / curl"] -- "Bearer key" --> auth
 
+    subgraph gateway["llm-inference-gateway (FastAPI)"]
+        auth["auth + token bucket"] --> router["route by model"]
+        router --> proxy["proxy: failover + SSE relay"]
+        metrics[("/metrics")]
+    end
+
+    proxy -- primary --> vllm["vLLM (GPU)"]
+    proxy -. "connect error / 5xx" .-> ollama["Ollama (CPU)"]
+    prometheus["Prometheus"] -- scrape --> metrics
+    grafana["Grafana"] --> prometheus
+```
+
+Request lifecycle for `POST /v1/chat/completions`:
+
+1. Look up the `Authorization: Bearer <key>` (constant-time compare), then take a token from that
+   key's bucket. Failures return `401` or `429` (with `Retry-After`).
+2. Find the route for `body.model`. Unknown models return `404`.
+3. Replace `model` with `upstream_model` and forward the body unchanged to the primary backend.
+   The client's gateway key never goes upstream; the backend's own `api_key` is sent if set.
+4. On a connect error or a 5xx, try the fallback. Any other response, including a 4xx, is
+   returned as-is.
+5. Streams are relayed chunk by chunk. While the bytes pass through, the gateway watches the SSE
+   events for the first content token (TTFT) and a final `usage` object.
+
+| Path | Module |
+| --- | --- |
+| `src/llm_gateway/app.py` | FastAPI app, auth and rate-limit dependency, health, metrics endpoint |
+| `src/llm_gateway/proxy.py` | upstream forwarding, failover, SSE relay |
+| `src/llm_gateway/config.py` | config schema (pydantic) and YAML loader with `${ENV}` interpolation |
+| `src/llm_gateway/ratelimit.py` | token bucket |
+| `src/llm_gateway/metrics.py` | Prometheus metric definitions |
+
+## Quickstart
+
+### Docker Compose (gateway + Ollama + Prometheus + Grafana)
+
+```bash
+docker compose up -d --build          # or: make up
+```
+
+On first start, the `ollama-pull` service downloads `llama3.2:1b` (about 1.3 GB). Then:
+
+```bash
+export KEY=sk-local-dev-change-me     # set GATEWAY_API_KEY before `up` to change it
+
+curl -s localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model": "llama3.2", "messages": [{"role": "user", "content": "Say hi in five words."}]}'
+
+# Streaming; include_usage makes token counters work for streams
+curl -N localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model": "llama3.2", "stream": true, "stream_options": {"include_usage": true},
+       "messages": [{"role": "user", "content": "Count to five."}]}'
+```
+
+Any OpenAI client works:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="sk-local-dev-change-me")
+for chunk in client.chat.completions.create(
+    model="llama3.2", messages=[{"role": "user", "content": "Hi"}], stream=True
+):
+    print(chunk.choices[0].delta.content or "", end="")
+```
+
+| Service | URL |
+| --- | --- |
+| Gateway | http://localhost:8080 (OpenAPI docs at `/docs`) |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000, with anonymous read access. The *LLM Inference Gateway* dashboard is the home page. Sign in with `admin`/`admin` to edit. |
+
+### Local development
+
+```bash
+uv sync                                   # Python 3.12 + pinned deps from uv.lock
+cp config.example.yaml config.yaml        # point it at your vLLM / Ollama
+export WEB_APP_API_KEY=... BATCH_API_KEY=...
+make run                                  # uvicorn with --reload on :8080
+make check                                # ruff + pytest, same as CI
+```
+
+## Configuration reference
+
+The gateway reads the YAML file named by `GATEWAY_CONFIG` (default `config.yaml`). Any string
+value can use `${VAR}`, which fails at startup if `VAR` is unset, or `${VAR:-default}`.
+Variables are expanded after YAML parsing, so a value can never change the document structure.
+[`config.example.yaml`](config.example.yaml) shows every option.
+
+**`backends.<name>`**: one per OpenAI-compatible server.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `url` | required | Base URL including `/v1`, e.g. `http://vllm:8000/v1` |
+| `api_key` | none | Sent upstream as `Authorization: Bearer` (`vllm serve --api-key`) |
+| `timeout` | `60` | Seconds per read/write. This is not a whole-request deadline, so long streams are fine. |
+| `connect_timeout` | `5` | Seconds to connect. Keep it low so failover is quick. |
+| `max_connections` | `100` | Connection pool size; size it to the server's concurrent-sequence limit |
+
+**`models.<public-name>`**: the name clients send as `model`.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `backend` | required | Primary backend name |
+| `fallback` | none | Backend tried on connect errors and 5xx responses |
+| `upstream_model` | public name | Model name sent upstream, to both primary and fallback |
+
+**`api_keys[]`**: at least one is required.
+
+| Key | Description |
+| --- | --- |
+| `name` | Unique label used in metrics and as the rate-limit bucket id |
+| `key` | The secret; must be at least 16 characters. Usually `${SOME_ENV_VAR}`. |
+| `rate_limit` | Optional per-key override of the global `rate_limit` |
+
+**`rate_limit`**: the default token bucket per key. Omit it to disable limiting.
+
+| Key | Description |
+| --- | --- |
+| `requests_per_minute` | Refill rate |
+| `burst` | Bucket capacity: how many requests can arrive at once |
+
