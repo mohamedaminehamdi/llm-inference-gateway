@@ -151,3 +151,29 @@ Variables are expanded after YAML parsing, so a value can never change the docum
 | `requests_per_minute` | Refill rate |
 | `burst` | Bucket capacity: how many requests can arrive at once |
 
+## API
+
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v1/chat/completions` | key | OpenAI chat completions, streaming or not |
+| `GET /v1/models` | key | Models from the config, in OpenAI list format |
+| `GET /healthz` | none | Liveness: the process is up |
+| `GET /readyz` | none | Readiness: `200` if at least one backend answers `GET /models`. The body shows each backend's state. |
+| `GET /metrics` | none | Prometheus exposition |
+
+Errors use the OpenAI shape `{"error": {"message", "type", "code"}}`, so SDKs raise the expected
+exceptions. Every proxied response carries `x-gateway-backend`, which names the backend that
+answered and makes failover visible.
+
+## Metrics reference
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `llm_gateway_requests_total` | counter | `model`, `backend`, `status` | Routed chat completions by the final status returned to the client |
+| `llm_gateway_request_duration_seconds` | histogram | `model`, `backend` | End-to-end latency. For streams this runs until the last chunk. |
+| `llm_gateway_time_to_first_token_seconds` | histogram | `model`, `backend` | Request start to the first SSE event that carries `content` or `tool_calls` |
+| `llm_gateway_prompt_tokens_total` | counter | `model`, `backend` | From upstream `usage.prompt_tokens` |
+| `llm_gateway_completion_tokens_total` | counter | `model`, `backend` | From upstream `usage.completion_tokens` |
+| `llm_gateway_upstream_errors_total` | counter | `backend`, `reason` | Failed attempts: `connect`, `timeout`, `transport`, `stream`, or `http_<5xx>` |
+| `llm_gateway_rate_limited_total` | counter | `key` | `429`s per API key name |
+
