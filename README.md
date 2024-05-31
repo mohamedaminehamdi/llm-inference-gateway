@@ -177,3 +177,51 @@ answered and makes failover visible.
 | `llm_gateway_upstream_errors_total` | counter | `backend`, `reason` | Failed attempts: `connect`, `timeout`, `transport`, `stream`, or `http_<5xx>` |
 | `llm_gateway_rate_limited_total` | counter | `key` | `429`s per API key name |
 
+Label values come only from the config. A request for an unknown model is rejected before any
+metric is touched, so clients cannot inflate label cardinality.
+
+Useful queries (these are also on the Grafana dashboard):
+
+```promql
+# p95 time to first token per model
+histogram_quantile(0.95, sum by (le, model) (rate(llm_gateway_time_to_first_token_seconds_bucket[5m])))
+# completion tokens per second
+sum by (model) (rate(llm_gateway_completion_tokens_total[5m]))
+# failed upstream attempts, including ones that failover recovered from
+sum by (backend, reason) (rate(llm_gateway_upstream_errors_total[5m]))
+```
+
+## Design decisions
+
+- **Passthrough, not re-modelling.** Request bodies are forwarded unchanged except for `model`.
+  Responses and SSE streams go back byte-for-byte. New OpenAI parameters (tools,
+  `response_format`, and so on) work without changes to the gateway.
+- **Fail over only when it is safe.** A connect error means the upstream never saw the request, and a
+  5xx means it gave up, so the gateway retries those on the fallback. A **read timeout** returns `504`
+  and does not fail over, because the upstream may still be generating and a retry would double the
+  GPU load. Once a stream has started, the headers are already sent; a mid-stream failure ends the
+  stream and is counted as `reason="stream"`.
+- **The same model name on every backend.** Failover sends the same `upstream_model` to the
+  fallback. vLLM's `--served-model-name` lets the GPU and CPU servers agree on one name, which keeps
+  the config simple.
+- **Per-read timeouts, short connect timeouts.** LLM responses can take minutes. A total deadline
+  would cut off healthy streams, so `timeout` limits the gap between reads. Connect timeouts are
+  short so a dead node is skipped fast.
+- **Client disconnects abort the upstream.** When a client goes away, the gateway closes the
+  upstream connection inside a shielded cancel scope. vLLM then stops generating for that request
+  instead of burning GPU time on output nobody will read.
+- **TTFT is measured at the gateway.** It includes network and upstream queueing, so it is the
+  number a user feels. It will be higher than vLLM's own `vllm:time_to_first_token_seconds`. Once
+  the first token is seen, the relay only decodes events containing `"usage"`, which keeps
+  per-chunk overhead low.
+- **Stream token counts need `stream_options.include_usage`.** The gateway records `usage`
+  whenever the upstream sends it. It does not inject the option itself, because that adds a final
+  chunk with an empty `choices` list, which some clients don't handle. Non-streaming responses
+  always include usage.
+- **In-memory rate limiting.** Buckets live in the gateway process, so they are exact for a single
+  replica. **With N replicas, a key effectively gets N times its limit.** The limiter counts
+  requests, not tokens. See the roadmap.
+- **`/metrics` and health endpoints are unauthenticated**, as scrapers and probes expect. Expose
+  only `/v1/*` publicly, for example through your ingress, and keep the rest on the internal
+  network.
+
