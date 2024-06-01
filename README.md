@@ -225,3 +225,15 @@ sum by (backend, reason) (rate(llm_gateway_upstream_errors_total[5m]))
   only `/v1/*` publicly, for example through your ingress, and keep the rest on the internal
   network.
 
+## Roadmap
+
+- Shared rate-limit state (Redis) so limits hold across replicas; token-based quotas per key.
+- Per-key usage metrics for chargeback.
+- Passthrough for `/v1/completions` and `/v1/embeddings`.
+- Several replicas per model with least-outstanding-requests balancing and a circuit breaker.
+- Opt-in `include_usage` injection with the extra chunk stripped before it reaches the client.
+- OpenTelemetry traces and config hot-reload.
+
+## License
+
+[MIT](LICENSE)
