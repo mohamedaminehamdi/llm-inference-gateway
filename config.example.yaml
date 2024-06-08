@@ -1,0 +1,27 @@
+# llm-inference-gateway configuration (copy to config.yaml or point GATEWAY_CONFIG at it).
+# Any string may reference environment variables: ${VAR} (required) or ${VAR:-default}.
+
+# OpenAI-compatible upstreams. `url` includes the /v1 prefix.
+backends:
+  vllm-gpu:
+    url: http://vllm.example.com:8000/v1
+    api_key: ${VLLM_API_KEY:-}   # optional; matches `vllm serve --api-key`
+    timeout: 120                 # seconds per read/write, not per request, so long streams are fine
+    connect_timeout: 3           # fail fast so the fallback takes over quickly
+    max_connections: 256         # size to the server's max concurrent sequences
+  ollama:
+    url: http://localhost:11434/v1
+    timeout: 300                 # CPU inference can be slow to produce the first token
+
+# Public model name (what clients send as `model`) -> where it is served.
+models:
+  llama3.2:
+    backend: vllm-gpu
+    fallback: ollama             # tried on connect errors and 5xx responses
+    # Name sent upstream (defaults to the public name). Failover sends the same name to the
+    # fallback, so serve it identically on both: `vllm serve ... --served-model-name llama3.2:1b`.
+    upstream_model: llama3.2:1b
+  qwen2.5-coder:
+    backend: ollama
+    upstream_model: qwen2.5-coder:7b
+
