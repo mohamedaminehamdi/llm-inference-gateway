@@ -25,3 +25,17 @@ models:
     backend: ollama
     upstream_model: qwen2.5-coder:7b
 
+# Clients authenticate with `Authorization: Bearer <key>`. Keys must be 16+ characters.
+api_keys:
+  - name: web-app                # label used in metrics and logs; the key itself never is
+    key: ${WEB_APP_API_KEY}
+  - name: batch-jobs
+    key: ${BATCH_API_KEY}
+    rate_limit:                  # per-key override
+      requests_per_minute: 600
+      burst: 100
+
+# Default token bucket for keys without their own. Remove to disable rate limiting.
+rate_limit:
+  requests_per_minute: 60
+  burst: 10
