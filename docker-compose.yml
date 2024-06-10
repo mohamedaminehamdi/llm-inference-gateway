@@ -1,0 +1,28 @@
+# Local stack: gateway -> Ollama, scraped by Prometheus, visualised in Grafana.
+#   docker compose up -d --build
+#   gateway http://localhost:8080 · prometheus http://localhost:9090 · grafana http://localhost:3000
+services:
+  gateway:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY:-sk-local-dev-change-me}
+    volumes:
+      - ./deploy/gateway.yaml:/etc/llm-gateway/config.yaml:ro
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.4.1
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
