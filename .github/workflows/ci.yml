@@ -16,3 +16,13 @@ jobs:
           version: "0.5.4"
           enable-cache: true
 
+      - name: Install
+        run: uv sync --locked
+
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Test
+        run: uv run pytest -v
