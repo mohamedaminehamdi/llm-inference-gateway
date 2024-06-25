@@ -53,3 +53,31 @@ def create_app(config: Config | None = None) -> FastAPI:
             }
             yield
 
+    app = FastAPI(title="LLM Inference Gateway", version=__version__, lifespan=lifespan)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        error_type = _ERROR_TYPES.get(exc.status_code, "invalid_request_error")
+        return openai_error(exc.status_code, str(exc.detail), error_type, exc.headers)
+
+    # async on purpose: FastAPI runs sync dependencies in a thread pool, and the buckets
+    # rely on the event loop for atomic updates.
+    async def authorize(request: Request) -> APIKey:
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        key = next(
+            (
+                k
+                for k in config.api_keys
+                if scheme.lower() == "bearer"
+                and hmac.compare_digest(k.key.encode(), token.encode())
+            ),
+            None,
+        )
+        if key is None:
+            raise HTTPException(401, "Invalid or missing API key.")
+        bucket = buckets.get(key.name)
+        if bucket is not None and (wait := bucket.acquire()):
+            metrics.RATE_LIMITED.labels(key.name).inc()
+            raise HTTPException(429, "Rate limit exceeded.", {"Retry-After": str(math.ceil(wait))})
+        return key
+
