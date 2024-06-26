@@ -81,3 +81,13 @@ def create_app(config: Config | None = None) -> FastAPI:
             raise HTTPException(429, "Rate limit exceeded.", {"Retry-After": str(math.ceil(wait))})
         return key
 
+    @app.get("/v1/models", dependencies=[Depends(authorize)])
+    async def list_models() -> dict:
+        return {
+            "object": "list",
+            "data": [
+                {"id": name, "object": "model", "created": 0, "owned_by": route.backend}
+                for name, route in config.models.items()
+            ],
+        }
+
