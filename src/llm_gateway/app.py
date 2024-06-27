@@ -91,3 +91,20 @@ def create_app(config: Config | None = None) -> FastAPI:
             ],
         }
 
+    @app.post("/v1/chat/completions", dependencies=[Depends(authorize)])
+    async def chat_completions(request: Request) -> Response:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Request body must be valid JSON.") from None
+        if not isinstance(body, dict) or not isinstance(body.get("model"), str):
+            raise HTTPException(400, "'model' is required.")
+        route = config.models.get(body["model"])
+        if route is None:
+            raise HTTPException(404, f"The model '{body['model']}' does not exist.")
+        return await forward_chat(request.app.state.clients, body["model"], route, body)
+
+    @app.get("/healthz")
+    async def healthz() -> dict:
+        return {"status": "ok"}
+
