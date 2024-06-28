@@ -108,3 +108,26 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def healthz() -> dict:
         return {"status": "ok"}
 
+    @app.get("/readyz")
+    async def readyz(request: Request) -> JSONResponse:
+        """Ready when at least one backend answers; per-backend state is in the body."""
+        clients = request.app.state.clients
+        results = await asyncio.gather(*(_probe(client) for client in clients.values()))
+        backends = dict(zip(clients, results, strict=True))
+        ready = any(results)
+        return JSONResponse(
+            {"ready": ready, "backends": backends}, status_code=200 if ready else 503
+        )
+
+    @app.get("/metrics")
+    async def prometheus_metrics() -> Response:
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+    return app
+
+
+async def _probe(client: httpx.AsyncClient) -> bool:
+    try:
+        return (await client.get("models", timeout=2.0)).is_success
+    except httpx.HTTPError:
+        return False
