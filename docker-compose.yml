@@ -1,0 +1,63 @@
+# Local stack: gateway -> Ollama, scraped by Prometheus, visualised in Grafana.
+#   docker compose up -d --build
+#   gateway http://localhost:8080 · prometheus http://localhost:9090 · grafana http://localhost:3000
+services:
+  gateway:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY:-sk-local-dev-change-me}
+    volumes:
+      - ./deploy/gateway.yaml:/etc/llm-gateway/config.yaml:ro
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.4.1
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # One-shot: pulls the model referenced in deploy/gateway.yaml, then exits.
+  ollama-pull:
+    image: ollama/ollama:0.4.1
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["ollama", "pull", "llama3.2:1b"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/llm-gateway.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  ollama:

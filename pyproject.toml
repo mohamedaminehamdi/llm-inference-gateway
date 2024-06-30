@@ -1,0 +1,44 @@
+[project]
+name = "llm-inference-gateway"
+version = "0.1.0"
+description = "OpenAI-compatible gateway for self-hosted LLM servers with routing, failover, auth, rate limiting and Prometheus metrics."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Mohamed Amine Hamdi" }]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.115.5",
+    "httpx==0.27.2",
+    "prometheus-client==0.21.0",
+    "pydantic==2.9.2",
+    "pyyaml==6.0.2",
+    "uvicorn==0.32.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==8.3.3",
+    "respx==0.21.1",
+    "ruff==0.8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llm_gateway"]
+
+[tool.uv]
+# Resolve transitive dependencies as of the pinned release window, so `uv lock` is reproducible.
+exclude-newer = "2024-12-01T00:00:00Z"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
