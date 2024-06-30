@@ -1,0 +1,44 @@
+"""Configuration schema and YAML loader with ${ENV} interpolation."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field, model_validator
+
+# ${VAR} (required) or ${VAR:-default}
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+class Backend(BaseModel):
+    """An OpenAI-compatible upstream, e.g. `vllm serve` or Ollama's /v1 API."""
+
+    url: str  # base URL including the /v1 prefix
+    api_key: str | None = None  # sent upstream as a Bearer token
+    timeout: float = Field(60.0, gt=0)  # per read/write, so long streams are not cut off
+    connect_timeout: float = Field(5.0, gt=0)  # keep low so failover is quick
+    max_connections: int = Field(100, gt=0)  # upper bound on concurrent requests to this backend
+
+
+class Route(BaseModel):
+    """Where a public model name is served."""
+
+    backend: str
+    fallback: str | None = None  # tried on connect errors and 5xx responses
+    upstream_model: str | None = None  # name sent upstream; defaults to the public name
+
+
+class RateLimit(BaseModel):
+    requests_per_minute: float = Field(gt=0)
+    burst: int = Field(gt=0)
+
+
+class APIKey(BaseModel):
+    name: str  # used as the metrics label and rate-limit bucket id; never the secret
+    key: str = Field(min_length=16, repr=False)
+    rate_limit: RateLimit | None = None  # overrides the global default
+

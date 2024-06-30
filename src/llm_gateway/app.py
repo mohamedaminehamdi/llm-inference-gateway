@@ -81,3 +81,53 @@ def create_app(config: Config | None = None) -> FastAPI:
             raise HTTPException(429, "Rate limit exceeded.", {"Retry-After": str(math.ceil(wait))})
         return key
 
+    @app.get("/v1/models", dependencies=[Depends(authorize)])
+    async def list_models() -> dict:
+        return {
+            "object": "list",
+            "data": [
+                {"id": name, "object": "model", "created": 0, "owned_by": route.backend}
+                for name, route in config.models.items()
+            ],
+        }
+
+    @app.post("/v1/chat/completions", dependencies=[Depends(authorize)])
+    async def chat_completions(request: Request) -> Response:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Request body must be valid JSON.") from None
+        if not isinstance(body, dict) or not isinstance(body.get("model"), str):
+            raise HTTPException(400, "'model' is required.")
+        route = config.models.get(body["model"])
+        if route is None:
+            raise HTTPException(404, f"The model '{body['model']}' does not exist.")
+        return await forward_chat(request.app.state.clients, body["model"], route, body)
+
+    @app.get("/healthz")
+    async def healthz() -> dict:
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def readyz(request: Request) -> JSONResponse:
+        """Ready when at least one backend answers; per-backend state is in the body."""
+        clients = request.app.state.clients
+        results = await asyncio.gather(*(_probe(client) for client in clients.values()))
+        backends = dict(zip(clients, results, strict=True))
+        ready = any(results)
+        return JSONResponse(
+            {"ready": ready, "backends": backends}, status_code=200 if ready else 503
+        )
+
+    @app.get("/metrics")
+    async def prometheus_metrics() -> Response:
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+    return app
+
+
+async def _probe(client: httpx.AsyncClient) -> bool:
+    try:
+        return (await client.get("models", timeout=2.0)).is_success
+    except httpx.HTTPError:
+        return False
