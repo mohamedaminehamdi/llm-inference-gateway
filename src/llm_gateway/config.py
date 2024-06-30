@@ -23,3 +23,22 @@ class Backend(BaseModel):
     connect_timeout: float = Field(5.0, gt=0)  # keep low so failover is quick
     max_connections: int = Field(100, gt=0)  # upper bound on concurrent requests to this backend
 
+
+class Route(BaseModel):
+    """Where a public model name is served."""
+
+    backend: str
+    fallback: str | None = None  # tried on connect errors and 5xx responses
+    upstream_model: str | None = None  # name sent upstream; defaults to the public name
+
+
+class RateLimit(BaseModel):
+    requests_per_minute: float = Field(gt=0)
+    burst: int = Field(gt=0)
+
+
+class APIKey(BaseModel):
+    name: str  # used as the metrics label and rate-limit bucket id; never the secret
+    key: str = Field(min_length=16, repr=False)
+    rate_limit: RateLimit | None = None  # overrides the global default
+
