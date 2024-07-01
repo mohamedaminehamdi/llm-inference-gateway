@@ -42,3 +42,23 @@ class APIKey(BaseModel):
     key: str = Field(min_length=16, repr=False)
     rate_limit: RateLimit | None = None  # overrides the global default
 
+
+class Config(BaseModel):
+    backends: dict[str, Backend]
+    models: dict[str, Route]
+    api_keys: list[APIKey] = Field(min_length=1)
+    rate_limit: RateLimit | None = None  # default per-key limit; None disables limiting
+
+    @model_validator(mode="after")
+    def _check_references(self) -> Config:
+        for model, route in self.models.items():
+            for ref in (route.backend, route.fallback):
+                if ref is not None and ref not in self.backends:
+                    raise ValueError(f"model {model!r} references unknown backend {ref!r}")
+        names = [k.name for k in self.api_keys]
+        if len(set(names)) != len(names):
+            raise ValueError("api_keys names must be unique")
+        if len({k.key for k in self.api_keys}) != len(self.api_keys):
+            raise ValueError("api_keys values must be unique")
+        return self
+
