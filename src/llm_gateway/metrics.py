@@ -42,3 +42,15 @@ RATE_LIMITED = Counter(
     ["key"],
 )
 
+
+def record_usage(model: str, backend: str, usage: Any) -> None:
+    """Add an OpenAI `usage` object to the token counters; ignores anything malformed."""
+    if not isinstance(usage, dict):
+        return
+    for counter, field in (
+        (PROMPT_TOKENS, "prompt_tokens"),
+        (COMPLETION_TOKENS, "completion_tokens"),
+    ):
+        value = usage.get(field)
+        if isinstance(value, int) and value > 0:
+            counter.labels(model, backend).inc(value)
