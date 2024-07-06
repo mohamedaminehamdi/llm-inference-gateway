@@ -56,3 +56,9 @@ async def forward_chat(
             _observe(model, backend, status, start)
             return openai_error(status, f"Upstream '{backend}' did not respond.", "server_error")
 
+        if resp.status_code >= 500:
+            _upstream_error(backend, f"http_{resp.status_code}")
+            if attempt < len(targets):
+                await resp.aclose()
+                continue
+
