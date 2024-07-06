@@ -1,0 +1,19 @@
+# Gateway config used by docker-compose: one Ollama backend on the compose network.
+# See config.example.yaml for every option.
+backends:
+  ollama:
+    url: http://ollama:11434/v1
+    timeout: 300
+
+models:
+  llama3.2:
+    backend: ollama
+    upstream_model: llama3.2:1b
+
+api_keys:
+  - name: local
+    key: ${GATEWAY_API_KEY}
+
+rate_limit:
+  requests_per_minute: 120
+  burst: 20
