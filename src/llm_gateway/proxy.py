@@ -62,3 +62,52 @@ async def forward_chat(
                 await resp.aclose()
                 continue
 
+        headers = {"x-gateway-backend": backend}
+        if stream and resp.status_code == 200:
+            return StreamingResponse(
+                _relay(resp, model, backend, start),
+                media_type=resp.headers.get("content-type", "text/event-stream"),
+                headers={**headers, "cache-control": "no-cache"},
+            )
+        if resp.status_code == 200:
+            metrics.record_usage(model, backend, _json_field(resp.content, "usage"))
+        _observe(model, backend, resp.status_code, start)
+        return Response(
+            resp.content,
+            status_code=resp.status_code,
+            media_type=resp.headers.get("content-type"),
+            headers=headers,
+        )
+
+    _observe(model, targets[-1], 502, start)
+    return openai_error(502, f"No backend available for model '{model}'.", "server_error")
+
+
+async def _relay(
+    resp: httpx.Response, model: str, backend: str, start: float
+) -> AsyncIterator[bytes]:
+    """Yield upstream bytes unchanged while watching SSE events for the first token and usage."""
+    seen_token = False
+    pending = b""
+    try:
+        async for chunk in resp.aiter_bytes():
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                event = _parse_event(line, want_tokens=not seen_token)
+                if event is None:
+                    continue
+                if not seen_token and _has_token(event):
+                    seen_token = True
+                    metrics.TTFT.labels(model, backend).observe(time.perf_counter() - start)
+                # Only present when the client sent stream_options.include_usage.
+                metrics.record_usage(model, backend, event.get("usage"))
+            yield chunk
+    except httpx.TransportError as exc:
+        # Headers are already sent, so the client just sees the stream end early.
+        _upstream_error(backend, "stream", exc)
+    finally:
+        # Shielded so a client disconnect still closes the upstream (which aborts generation).
+        with anyio.CancelScope(shield=True):
+            await resp.aclose()
+        _observe(model, backend, 200, start)
+
