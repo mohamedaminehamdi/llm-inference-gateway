@@ -111,3 +111,25 @@ async def _relay(
             await resp.aclose()
         _observe(model, backend, 200, start)
 
+
+def _parse_event(line: bytes, want_tokens: bool) -> dict[str, Any] | None:
+    if not line.startswith(b"data:"):
+        return None
+    data = line[5:].strip()
+    # Once the first token is seen only usage matters, so skip decoding every other chunk.
+    if data == b"[DONE]" or (not want_tokens and b'"usage"' not in data):
+        return None
+    try:
+        event = json.loads(data)
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def _has_token(event: dict[str, Any]) -> bool:
+    for choice in event.get("choices") or []:
+        delta = choice.get("delta") or {}
+        if delta.get("content") or delta.get("tool_calls"):
+            return True
+    return False
+
