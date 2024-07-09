@@ -133,3 +133,19 @@ def _has_token(event: dict[str, Any]) -> bool:
             return True
     return False
 
+
+def _json_field(content: bytes, field: str) -> Any:
+    try:
+        return json.loads(content).get(field)
+    except (ValueError, AttributeError):
+        return None
+
+
+def _observe(model: str, backend: str, status: int, start: float) -> None:
+    metrics.REQUESTS.labels(model, backend, str(status)).inc()
+    metrics.LATENCY.labels(model, backend).observe(time.perf_counter() - start)
+
+
+def _upstream_error(backend: str, reason: str, exc: Exception | None = None) -> None:
+    metrics.UPSTREAM_ERRORS.labels(backend, reason).inc()
+    log.warning("upstream %s failed: %s %r", backend, reason, exc)
