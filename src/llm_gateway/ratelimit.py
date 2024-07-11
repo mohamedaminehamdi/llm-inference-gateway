@@ -13,3 +13,15 @@ class TokenBucket:
     updated: float = field(default_factory=time.monotonic)
     tokens: float = field(init=False)
 
+    def __post_init__(self) -> None:
+        self.tokens = self.capacity
+
+    def acquire(self, now: float | None = None) -> float:
+        """Take one token. Returns 0 on success, else the seconds until one is available."""
+        now = time.monotonic() if now is None else now
+        self.tokens = min(self.capacity, self.tokens + (now - self.updated) * self.rate)
+        self.updated = now
+        if self.tokens >= 1:
+            self.tokens -= 1
+            return 0.0
+        return (1 - self.tokens) / self.rate
