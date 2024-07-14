@@ -29,3 +29,10 @@ CONFIG = {
     ],
 }
 
+
+@pytest.fixture
+def upstream() -> Iterator[respx.MockRouter]:
+    """Fake upstreams: any request to an unmocked URL fails the test."""
+    with respx.mock(assert_all_called=False) as router:
+        yield router
+
