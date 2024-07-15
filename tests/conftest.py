@@ -36,3 +36,15 @@ def upstream() -> Iterator[respx.MockRouter]:
     with respx.mock(assert_all_called=False) as router:
         yield router
 
+
+@pytest.fixture
+def client(upstream: respx.MockRouter) -> Iterator[TestClient]:
+    app = create_app(Config.model_validate(CONFIG))
+    with TestClient(app, headers={"Authorization": f"Bearer {API_KEY}"}) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def metric() -> Callable[..., float]:
+    """Read a sample from the global registry; counters persist across tests, so compare deltas."""
+    return lambda name, **labels: REGISTRY.get_sample_value(name, labels) or 0.0
