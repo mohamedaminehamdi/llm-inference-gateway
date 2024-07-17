@@ -46,3 +46,20 @@ def test_rate_limit_per_key(client, metric):
     # Other keys have their own (here unlimited) bucket.
     assert client.get("/v1/models").status_code == 200
 
+
+def test_unknown_model_is_404(client):
+    resp = client.post("/v1/chat/completions", json={**CHAT, "model": "gpt-4"})
+    assert resp.status_code == 404
+    assert "gpt-4" in resp.json()["error"]["message"]
+
+
+@pytest.mark.parametrize("body", [b"not json", b"[]", b'{"messages": []}'])
+def test_invalid_body_is_400(client, body):
+    resp = client.post("/v1/chat/completions", content=body)
+    assert resp.status_code == 400
+
+
+def test_routes_to_backend_and_rewrites_model(client, upstream, metric):
+    route = upstream.post(f"{PRIMARY}/chat/completions").respond(json=COMPLETION)
+    before = metric("llm_gateway_prompt_tokens_total", model="llama", backend="primary")
+
