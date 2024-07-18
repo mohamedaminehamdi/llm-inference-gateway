@@ -63,3 +63,22 @@ def test_routes_to_backend_and_rewrites_model(client, upstream, metric):
     route = upstream.post(f"{PRIMARY}/chat/completions").respond(json=COMPLETION)
     before = metric("llm_gateway_prompt_tokens_total", model="llama", backend="primary")
 
+    resp = client.post("/v1/chat/completions", json=CHAT)
+
+    assert resp.status_code == 200
+    assert resp.json() == COMPLETION
+    assert resp.headers["x-gateway-backend"] == "primary"
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["model"] == "llama3.2:1b"
+    assert sent["messages"] == CHAT["messages"]
+    # The client's gateway key must never leak upstream.
+    assert "authorization" not in route.calls.last.request.headers
+    assert metric("llm_gateway_prompt_tokens_total", model="llama", backend="primary") == before + 7
+
+
+def test_routes_by_model(client, upstream):
+    upstream.post(f"{SECONDARY}/chat/completions").respond(json=COMPLETION)
+    resp = client.post("/v1/chat/completions", json={**CHAT, "model": "solo"})
+    assert resp.headers["x-gateway-backend"] == "secondary"
+
+
