@@ -82,3 +82,25 @@ def test_routes_by_model(client, upstream):
     assert resp.headers["x-gateway-backend"] == "secondary"
 
 
+def test_upstream_4xx_is_passed_through_without_failover(client, upstream):
+    error = {"error": {"message": "bad request", "type": "invalid_request_error"}}
+    upstream.post(f"{PRIMARY}/chat/completions").respond(400, json=error)
+    fallback = upstream.post(f"{SECONDARY}/chat/completions")
+
+    resp = client.post("/v1/chat/completions", json=CHAT)
+
+    assert resp.status_code == 400
+    assert resp.json() == error
+    assert not fallback.called
+
+
+def test_readyz(client, upstream):
+    primary = upstream.get(f"{PRIMARY}/models").respond(json={"data": []})
+    upstream.get(f"{SECONDARY}/models").mock(side_effect=httpx.ConnectError)
+
+    resp = client.get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json()["backends"] == {"primary": True, "secondary": False}
+
+    primary.respond(503)
+    assert client.get("/readyz").status_code == 503
