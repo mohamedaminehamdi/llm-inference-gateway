@@ -39,3 +39,16 @@ def test_missing_env_var_fails_loudly(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="NOPE"):
         load_config(path)
 
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"models": {"m": {"backend": "missing"}}},
+        {"models": {"m": {"backend": "primary", "fallback": "missing"}}},
+        {"api_keys": []},
+        {"api_keys": [{"name": "short", "key": "too-short"}]},
+    ],
+)
+def test_invalid_config_is_rejected(change):
+    with pytest.raises(ValidationError):
+        Config.model_validate({**CONFIG, **change})
