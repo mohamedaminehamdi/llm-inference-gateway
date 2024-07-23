@@ -1,0 +1,24 @@
+"""Streaming passthrough, failover and the metrics they produce."""
+
+import httpx
+
+from .conftest import PRIMARY, SECONDARY
+
+CHAT = {"model": "llama", "messages": [{"role": "user", "content": "Hello"}]}
+SSE = (
+    b'data: {"choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n'
+    b'data: {"choices":[{"index":0,"delta":{"content":"Hel"}}]}\n\n'
+    b'data: {"choices":[{"index":0,"delta":{"content":"lo"}}]}\n\n'
+    b'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}\n\n'
+    b"data: [DONE]\n\n"
+)
+LABELS = {"model": "llama", "backend": "primary"}
+
+
+def test_streaming_passthrough(client, upstream, metric):
+    upstream.post(f"{PRIMARY}/chat/completions").respond(
+        headers={"content-type": "text/event-stream"}, content=SSE
+    )
+    ttft_before = metric("llm_gateway_time_to_first_token_seconds_count", **LABELS)
+    tokens_before = metric("llm_gateway_completion_tokens_total", **LABELS)
+
