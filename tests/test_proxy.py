@@ -22,3 +22,25 @@ def test_streaming_passthrough(client, upstream, metric):
     ttft_before = metric("llm_gateway_time_to_first_token_seconds_count", **LABELS)
     tokens_before = metric("llm_gateway_completion_tokens_total", **LABELS)
 
+    with client.stream("POST", "/v1/chat/completions", json={**CHAT, "stream": True}) as resp:
+        body = b"".join(resp.iter_bytes())
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert body == SSE  # byte-for-byte passthrough
+    assert metric("llm_gateway_time_to_first_token_seconds_count", **LABELS) == ttft_before + 1
+    assert metric("llm_gateway_completion_tokens_total", **LABELS) == tokens_before + 2
+
+
+def test_streaming_error_is_buffered(client, upstream):
+    upstream.post(f"{PRIMARY}/chat/completions").respond(400, json={"error": {"message": "no"}})
+    resp = client.post("/v1/chat/completions", json={**CHAT, "stream": True})
+    assert resp.status_code == 400
+    assert resp.json() == {"error": {"message": "no"}}
+
+
+def test_failover_on_connect_error(client, upstream, metric):
+    upstream.post(f"{PRIMARY}/chat/completions").mock(side_effect=httpx.ConnectError)
+    upstream.post(f"{SECONDARY}/chat/completions").respond(json={"choices": []})
+    errors_before = metric("llm_gateway_upstream_errors_total", backend="primary", reason="connect")
+
