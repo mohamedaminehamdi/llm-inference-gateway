@@ -44,3 +44,22 @@ def test_failover_on_connect_error(client, upstream, metric):
     upstream.post(f"{SECONDARY}/chat/completions").respond(json={"choices": []})
     errors_before = metric("llm_gateway_upstream_errors_total", backend="primary", reason="connect")
 
+    resp = client.post("/v1/chat/completions", json=CHAT)
+
+    assert resp.status_code == 200
+    assert resp.headers["x-gateway-backend"] == "secondary"
+    assert (
+        metric("llm_gateway_upstream_errors_total", backend="primary", reason="connect")
+        == errors_before + 1
+    )
+
+
+def test_failover_on_5xx_for_streams(client, upstream):
+    upstream.post(f"{PRIMARY}/chat/completions").respond(503)
+    upstream.post(f"{SECONDARY}/chat/completions").respond(
+        headers={"content-type": "text/event-stream"}, content=SSE
+    )
+    resp = client.post("/v1/chat/completions", json={**CHAT, "stream": True})
+    assert resp.headers["x-gateway-backend"] == "secondary"
+    assert resp.content == SSE
+
