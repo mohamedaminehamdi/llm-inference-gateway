@@ -63,3 +63,27 @@ def test_failover_on_5xx_for_streams(client, upstream):
     assert resp.headers["x-gateway-backend"] == "secondary"
     assert resp.content == SSE
 
+
+def test_last_5xx_is_passed_through(client, upstream):
+    upstream.post(f"{PRIMARY}/chat/completions").respond(500)
+    upstream.post(f"{SECONDARY}/chat/completions").respond(502, json={"error": "down"})
+    resp = client.post("/v1/chat/completions", json=CHAT)
+    assert resp.status_code == 502
+    assert resp.json() == {"error": "down"}
+
+
+def test_all_backends_unreachable_is_502(client, upstream):
+    upstream.post(f"{PRIMARY}/chat/completions").mock(side_effect=httpx.ConnectError)
+    upstream.post(f"{SECONDARY}/chat/completions").mock(side_effect=httpx.ConnectTimeout)
+    resp = client.post("/v1/chat/completions", json=CHAT)
+    assert resp.status_code == 502
+    assert resp.json()["error"]["type"] == "server_error"
+
+
+def test_read_timeout_is_504_without_failover(client, upstream):
+    upstream.post(f"{PRIMARY}/chat/completions").mock(side_effect=httpx.ReadTimeout)
+    fallback = upstream.post(f"{SECONDARY}/chat/completions")
+    resp = client.post("/v1/chat/completions", json=CHAT)
+    assert resp.status_code == 504
+    assert not fallback.called
+
