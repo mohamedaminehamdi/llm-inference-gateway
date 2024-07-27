@@ -87,3 +87,23 @@ def test_read_timeout_is_504_without_failover(client, upstream):
     assert resp.status_code == 504
     assert not fallback.called
 
+
+def test_metrics_endpoint(client, upstream):
+    upstream.post(f"{PRIMARY}/chat/completions").respond(
+        json={"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+    )
+    client.post("/v1/chat/completions", json=CHAT)
+
+    resp = client.get("/metrics")  # unauthenticated, like most scrape targets
+
+    assert resp.status_code == 200
+    text = resp.text
+    assert 'llm_gateway_requests_total{backend="primary",model="llama",status="200"}' in text
+    for name in (
+        "llm_gateway_request_duration_seconds_bucket",
+        "llm_gateway_time_to_first_token_seconds",
+        "llm_gateway_prompt_tokens_total",
+        "llm_gateway_completion_tokens_total",
+        "llm_gateway_upstream_errors_total",
+    ):
+        assert name in text
